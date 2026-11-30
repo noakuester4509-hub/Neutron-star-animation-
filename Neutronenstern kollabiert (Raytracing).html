@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Neutronenstern kollabiert (Raytracing)</title>
+<style>
+:root{color-scheme:dark;--bg:#030409;--fg:#dde0ee;--dim:#7a8099;--line:#1a1e30;--acc:#ffa24f;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--fg);font-family:ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace}
+main{max-width:1100px;margin:0 auto;padding:20px 16px 28px}
+h1{font-size:1.05rem;font-weight:600;margin:0 0 14px}
+.stage{border:1px solid var(--line);border-radius:6px;overflow:hidden;background:#000;line-height:0}
+canvas{display:block;width:100%;aspect-ratio:16/9;max-height:72vh}
+#cap{min-height:3.2em;margin:14px 0 6px;font-size:.92rem;line-height:1.5}
+#hud{color:var(--dim);font-size:.8rem;margin-bottom:12px}
+.ctl{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+select,button{font:inherit;font-size:.85rem;color:var(--fg);background:transparent;border:1px solid var(--line);border-radius:4px;padding:6px 12px;cursor:pointer}
+select option{background:#030409}
+button:hover,select:hover{border-color:var(--acc)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+input[type=range]{flex:1;min-width:120px;accent-color:var(--acc)}
+small{display:block;margin-top:18px;color:var(--dim);line-height:1.55;font-size:.78rem;max-width:72ch}
+</style>
+</head>
+<body>
+<main>
+<h1>Ein Neutronenstern kollabiert zum schwarzen Loch</h1>
+<div class="stage"><canvas id="c" role="img" aria-label="Raytracing-Animation: Ein Neutronenstern stürzt zu einem schwarzen Loch zusammen, das Licht wird von der Schwerkraft gebogen"></canvas></div>
+<div id="cap" aria-live="polite"></div>
+<div id="hud"></div>
+<div class="ctl">
+<button id="pp">Pause</button>
+<button id="rs">Neu starten</button>
+<select id="q" aria-label="Qualität"><option value=".5">Qualität: niedrig</option><option value=".75" selected>Qualität: mittel</option><option value="1">Qualität: hoch</option></select>
+<input id="sc" type="range" min="0" max="28" step="0.01" value="0" aria-label="Zeitpunkt">
+</div>
+<small>Jeder Bildpunkt verfolgt einen Lichtstrahl durch die Schwarzschild-Raumzeit. Dadurch entstehen Linseneffekt, Photonenring, die hell-dunkle Scheibe durch den Doppler-Effekt und die zunehmende Rotverschiebung der Sternoberfläche. Größen und Zeitablauf sind vereinfacht und zeitlich stark gerafft.</small>
+</main>
+<script id="fs" type="x-shader/x-fragment">
+precision highp float;
+uniform vec2 R;uniform float T,Rs,disk,beam,heat,fade,az,el,dist,jit;
+float hs(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
+float h3(vec3 p){p=fract(p*.3183099+.1);p*=17.;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}
+float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hs(i),hs(i+vec2(1,0)),f.x),mix(hs(i+vec2(0,1)),hs(i+vec2(1,1)),f.x),f.y);}
+float fbm(vec2 p){float a=.5,s=0.;for(int i=0;i<4;i++){s+=a*vn(p);p=p*2.03+7.1;a*=.5;}return s;}
+vec3 bb(float t){t=clamp(t,0.,2.);return vec3(clamp(t*1.7,0.,1.),clamp(t*1.6-.42,0.,1.),clamp(t*1.7-1.05,0.,1.));}
+vec3 sky(vec3 d){
+ vec3 c=vec3(0.);
+ for(int k=0;k<2;k++){
+  float sc=k==0?55.:125.;vec3 p=d*sc,id=floor(p);float r=h3(id);
+  if(r>.94){vec3 o=vec3(h3(id+1.7),h3(id+5.3),h3(id+9.1));float dd=length(p-id-o);float m=(r-.94)/.06;
+   c+=mix(vec3(.7,.8,1.),vec3(1.,.85,.68),h3(id+3.3))*smoothstep(.2,.0,dd)*(.25+m*m*2.2);}
+ }
+ float band=exp(-pow(dot(d,normalize(vec3(.3,1.,.2)))*3.2,2.));
+ c+=vec3(.055,.05,.075)*band*(.3+fbm(d.xz*6.+d.y*4.));
+ return c;
+}
+void main(){
+ vec2 uv=(gl_FragCoord.xy-.5*R)/R.y;
+ vec3 cp=dist*vec3(cos(el)*cos(az),sin(el),cos(el)*sin(az));
+ vec3 f=normalize(-cp),rt=normalize(cross(f,vec3(0.,1.,0.))),up=cross(rt,f);
+ vec3 d=normalize(f*1.0+rt*uv.x+up*uv.y);
+ vec3 p=cp;vec3 cr=cross(p,d);float h2=dot(cr,cr);
+ float ph=T*5.;
+ float th=.69+jit*(sin(T*83.)+.6*sin(T*131.+1.));
+ float pj=ph+jit*.8*sin(T*97.+2.);
+ vec3 ax=normalize(vec3(sin(th)*cos(pj),cos(th),sin(th)*sin(pj)));
+ float rE=max(Rs,2.);float gg=sqrt(max(1.-2./max(Rs,2.),0.));
+ vec3 col=vec3(0.);float tr=1.;bool esc=false;
+ for(int i=0;i<260;i++){
+  float r=length(p);
+  if(r<rE){
+   if(Rs>2.02){
+    vec3 n=p/r;float g=sqrt(max(1.-2./Rs,0.));
+    float pole=max(pow(max(dot(n,ax),0.),22.),pow(max(dot(n,-ax),0.),22.));
+    float mu=max(dot(n,normalize(cp-p)),0.);
+    float tx=fbm(vec2(n.x*3.+n.y*1.7,n.z*3.-n.y*2.1)+T*.3);
+    float I=(.55+.45*sqrt(mu))*(.85+.3*tx)+pole*1.6;I*=1.+heat*.7;
+    vec3 sc=mix(vec3(.62,.78,1.),vec3(1.,.32,.1),clamp((1.-g)*1.1,0.,1.));
+    col+=tr*sc*I*pow(g,3.)*3.;
+   }
+   tr=0.;break;
+  }
+  if(r>110.&&dot(p,d)>0.){esc=true;break;}
+  float ds=clamp(.05*r,.03,beam>.01?1.8:3.5)*(.85+.3*hs(gl_FragCoord.xy*1.37+float(i)*3.1));
+  if(beam>.01){
+   float al=abs(dot(p,ax));vec3 q=p-ax*dot(p,ax);float w=.25+.07*al;
+   float b=exp(-dot(q,q)/(w*w))*exp(-al*.028)*smoothstep(rE,rE+1.5,r);
+   col+=tr*mix(vec3(.35,.6,1.),vec3(.85,.93,1.),smoothstep(.4,1.,b))*b*beam*ds*.8;
+  }
+  if(Rs>2.02)col+=tr*mix(vec3(.5,.7,1.),vec3(1.,.4,.15),1.-gg)*exp(-(r-rE)*.7)*ds*.12*gg*gg*gg*(1.+heat);
+  if(disk>.01){float rp=length(p.xz);float hz=exp(-p.y*p.y/(.5+.02*rp*rp))*smoothstep(6.,7.,rp)*(1.-smoothstep(10.,16.,rp))*disk;col+=tr*vec3(1.,.5,.2)*hz*ds*.035*pow(6./max(rp,6.),1.3);}
+  d=normalize(d-3.*h2*p/(r*r*r*r*r)*ds);
+  vec3 pn=p+d*ds;
+  if(disk>.01&&p.y*pn.y<0.){
+   float t=p.y/(p.y-pn.y);vec3 q=mix(p,pn,t);float rd=length(q.xz);
+   if(rd>6.&&rd<15.){
+    float om=pow(rd,-1.5);float phi=atan(q.z,q.x)+T*om*8.;
+    phi=mod(phi+3.14159,6.28318)-3.14159;
+    float f1=fbm(vec2(rd*6.,phi*5.));
+    float f2=fbm(vec2(rd*6.,(phi-sign(phi)*6.28318)*5.));
+    float tex=mix(f1,f2,.5*smoothstep(2.3,3.14159,abs(phi)));tex*=.8+.2*sin(rd*45.+tex*5.);
+    float vo=sqrt(1./rd);vec3 vv=vec3(-q.z,0.,q.x)/rd*vo;
+    float Dp=sqrt(1.-vo*vo)/(1.+dot(d,vv));
+    float G=Dp*sqrt(1.-2./rd);
+    float tl=pow(6./rd,.75)*1.1;
+    float edge=smoothstep(6.,6.7,rd)*(1.-smoothstep(11.,15.,rd));
+    float op=clamp(.2+tex*1.1,0.,.95)*edge*disk;
+    float I=pow(G,3.)*pow(6./rd,1.3)*(.35+1.5*tex)*2.4;
+    col+=tr*bb(tl*G*1.3)*I*op;
+    tr*=1.-op*.55;
+   }
+  }
+  p=pn;
+ }
+ if(esc)col+=tr*sky(d);
+ col+=(vec3(1.,.55,.25)*exp(-dot(uv,uv)*90.)*.07*disk+vec3(.55,.7,1.)*exp(-dot(uv,uv)*500.)*.1*gg*gg*gg)*step(.001,tr);
+ col*=1.3;col=(col*(2.51*col+.03))/(col*(2.43*col+.59)+.14);
+ col=pow(clamp(col,0.,1.),vec3(.9));
+ col*=1.-.35*dot(uv,uv);
+ col+=(hs(gl_FragCoord.xy+T)-.5)*.015;
+ gl_FragColor=vec4(col*fade,1.);
+}
+</script>
+<script>
+const cv=document.getElementById('c'),cap=document.getElementById('cap'),hud=document.getElementById('hud');
+const sc=document.getElementById('sc'),pp=document.getElementById('pp'),ql=document.getElementById('q');
+const LOOP=28,R0=4.2,KM=2.953;
+const PH=[[0,'Neutronenstern mit rund 12 km Radius und etwa zwei Sonnenmassen. Zwei lange Strahlen schießen entlang seines Magnetfelds ins All, nahe am Stern biegt die Schwerkraft sie.'],
+[6,'Der Stern nimmt Materie auf und überschreitet die Stabilitätsgrenze. Die Schwerkraft gewinnt, er stürzt immer schneller in sich zusammen. Seine beiden Strahlen zittern dabei sehr schnell hin und her.'],
+[10,'Sein Radius nähert sich dem Schwarzschild-Radius. Das Licht der Oberfläche wird stark rotverschoben und verlischt.'],
+[12,'Ereignishorizont: Der Stern ist nicht mehr zu sehen. Das schwarze Loch verbiegt das Licht der Scheibe und der Hintergrundsterne.']];
+let tNow=0,paused=false,last=0,lastCap=-1,gl,pg,U={};
+const sm=(a,b,v)=>{v=Math.min(1,Math.max(0,(v-a)/(b-a)));return v*v*(3-2*v)};
+function init(){
+ gl=cv.getContext('webgl',{antialias:false,preserveDrawingBuffer:false});
+ if(!gl){cap.textContent='WebGL wird von diesem Browser nicht unterstützt.';return false}
+ const mk=(t,s)=>{const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);if(!gl.getShaderParameter(o,gl.COMPILE_STATUS)){cap.textContent='Shader-Fehler: '+gl.getShaderInfoLog(o);throw 0}return o};
+ pg=gl.createProgram();
+ gl.attachShader(pg,mk(gl.VERTEX_SHADER,'attribute vec2 a;void main(){gl_Position=vec4(a,0.,1.);}'));
+ gl.attachShader(pg,mk(gl.FRAGMENT_SHADER,document.getElementById('fs').textContent));
+ gl.linkProgram(pg);gl.useProgram(pg);
+ const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);
+ gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+ const a=gl.getAttribLocation(pg,'a');gl.enableVertexAttribArray(a);gl.vertexAttribPointer(a,2,gl.FLOAT,false,0,0);
+ for(const n of ['R','T','Rs','disk','beam','heat','fade','az','el','dist','jit'])U[n]=gl.getUniformLocation(pg,n);
+ return true}
+function resize(){const s=+ql.value,w=Math.min(cv.clientWidth*(devicePixelRatio||1)*s,1400);
+ cv.width=Math.max(160,Math.round(w));cv.height=Math.round(cv.width*9/16);gl.viewport(0,0,cv.width,cv.height)}
+function state(T){
+ const u=Math.min(1,Math.max(0,(T-6)/6));
+ let rs=T<12?R0-(R0-2)*u*u:2;
+ if(T<12)rs*=1+.02*Math.sin(T*60)*sm(5,9,T);
+ return{rs,heat:sm(5,11,T),beam:sm(0,.6,T)*(1-sm(10.5,12,T)),jit:.4*sm(6,9,T)*(1-sm(11.5,12,T)),disk:sm(4.5,10,T)*(1-sm(24,27,T)),
+ fade:sm(0,1,T)*(1-sm(25.5,27.8,T)),az:.5+T*.045,el:.13+.025*Math.sin(T*.18),dist:88-12*sm(4,14,T)}}
+function draw(T){
+ const s=state(T);
+ gl.uniform2f(U.R,cv.width,cv.height);gl.uniform1f(U.T,T);gl.uniform1f(U.Rs,Math.max(2,s.rs));
+ gl.uniform1f(U.disk,s.disk);gl.uniform1f(U.beam,s.beam);gl.uniform1f(U.heat,s.heat);gl.uniform1f(U.fade,s.fade);
+ gl.uniform1f(U.az,s.az);gl.uniform1f(U.el,s.el);gl.uniform1f(U.dist,s.dist);gl.uniform1f(U.jit,s.jit);
+ gl.drawArrays(gl.TRIANGLES,0,3);
+ let k=0;for(let n=0;n<PH.length;n++)if(T>=PH[n][0])k=n;
+ if(k!==lastCap){cap.textContent=PH[k][1];lastCap=k}
+ const km=(Math.max(2,s.rs)*KM).toFixed(1).replace('.',',');
+ hud.textContent=T<12?'Sternradius: '+km+' km   Zeit: '+T.toFixed(1).replace('.',',')+' s':'Ereignishorizont: 5,9 km   Zeit: '+T.toFixed(1).replace('.',',')+' s'}
+function tick(ts){const dt=Math.min(.05,(ts-last)/1000||0);last=ts;
+ if(!paused){tNow=(tNow+dt)%LOOP;sc.value=tNow}
+ draw(tNow);requestAnimationFrame(tick)}
+if(init()){
+ sc.oninput=()=>{tNow=+sc.value};
+ pp.onclick=()=>{paused=!paused;pp.textContent=paused?'Weiter':'Pause'};
+ document.getElementById('rs').onclick=()=>{tNow=0;sc.value=0};
+ ql.onchange=resize;addEventListener('resize',resize);resize();
+ if(matchMedia('(prefers-reduced-motion: reduce)').matches){paused=true;pp.textContent='Weiter';tNow=16;sc.value=16}
+ requestAnimationFrame(tick)}
+</script>
+</body>
+</html>
